@@ -208,7 +208,7 @@ log "patched build:   $BUILD"
 # The from-source build uses an MSYS2 clang/lld host toolchain (see
 # build-record.md), so MSYS2 is present on a build host. Harvest its sysroot.
 SYSROOT_SRC=""
-for root in /c/msys64/mingw64 /c/msys64/ucrt64 "${LUMEN_MINGW:-}"; do
+for root in "${LUMEN_MINGW:-}" "${MINGW_PREFIX:-}" /mingw64 /ucrt64 /c/msys64/mingw64 /c/msys64/ucrt64; do
   [ -n "$root" ] && [ -f "$root/include/stdio.h" ] && { SYSROOT_SRC="$root"; break; }
 done
 [ -n "$SYSROOT_SRC" ] || die "no mingw sysroot (stdio.h) found. Install MSYS2 mingw-w64-x86_64-gcc, or set LUMEN_MINGW=<mingw prefix>."
@@ -267,12 +267,15 @@ log "bin/ (clang + ld.lld + lld-link + llvm-ar${LUMEN_BUNDLE_EXTRAS:+ + extras})
 #    Copy them so the bundle runs on a machine with no MSYS2 at all. (A fully
 #    static clang has none of these; the loop just no-ops then.)
 DLL_SRC=""
-for root in "$BUILD/bin" "$SYSROOT_SRC/bin" /c/msys64/mingw64/bin; do
+for root in "$BUILD/bin" "$SYSROOT_SRC/bin" "${MINGW_PREFIX:-}/bin" /mingw64/bin /c/msys64/mingw64/bin; do
   [ -f "$root/libwinpthread-1.dll" ] && { DLL_SRC="$root"; break; }
 done
 if [ -n "$DLL_SRC" ]; then
   for dll in libstdc++-6.dll libgcc_s_seh-1.dll libwinpthread-1.dll libc++.dll libunwind.dll libintl-8.dll libiconv-2.dll zlib1.dll libzstd.dll; do
     [ -f "$DLL_SRC/$dll" ] && cp -p "$DLL_SRC/$dll" "$OUT/bin/"
+  done
+  for dll in "$DLL_SRC"/libxml2*.dll "$DLL_SRC"/liblzma*.dll "$DLL_SRC"/libffi*.dll; do
+    [ -f "$dll" ] && cp -p "$dll" "$OUT/bin/"
   done
   for dll in "$BUILD"/bin/libLLVM*.dll "$BUILD"/bin/libclang-cpp*.dll; do
     [ -f "$dll" ] && cp -p "$dll" "$OUT/bin/" && log "bin/$(basename "$dll") (shared clang)"
@@ -377,9 +380,10 @@ JSON
 #    Windows kernel driver (.sys) linking via lld-link.exe.
 log "self-test (clean-PATH compile + link)…"
 TMP="$(mktemp -d)"
+TMP_W="$(command -v cygpath >/dev/null 2>&1 && cygpath -m "$TMP" || printf '%s' "$TMP")"
 printf '#include <stdio.h>\n#include <winsock2.h>\nint main(void){ printf("ok\\n"); return 0; }\n' > "$TMP/t.c"
-if PATH="$(cd "$OUT/bin" && pwd):/c/Windows/System32:/c/Windows" \
-     "$OUT/bin/clang.exe" -fuse-ld=lld -o "$TMP/t.exe" "$TMP/t.c" -lws2_32 2>"$TMP/err"; then
+if MSYS2_ARG_CONV_EXCL="*" PATH="$(cd "$OUT/bin" && pwd):/c/Windows/System32:/c/Windows" \
+     "$OUT/bin/clang.exe" -fuse-ld=lld -o "$TMP_W/t.exe" "$TMP_W/t.c" -lws2_32 2>"$TMP/err"; then
   log "self-test (hosted exe): build OK"
 else
   cat "$TMP/err" >&2
@@ -387,10 +391,10 @@ else
   die "self-test FAILED: the bundle cannot compile+link a standalone C program (missing sysroot piece?)"
 fi
 printf 'int DriverEntry(void *d, void *r){ (void)d; (void)r; return 0; }\n' > "$TMP/drv.c"
-if PATH="$(cd "$OUT/bin" && pwd):/c/Windows/System32:/c/Windows" \
-     "$OUT/bin/clang.exe" --target=x86_64-pc-windows-msvc -ffreestanding -fno-builtin -O2 -c "$TMP/drv.c" -o "$TMP/drv.obj" 2>"$TMP/err" && \
-   PATH="$(cd "$OUT/bin" && pwd):/c/Windows/System32:/c/Windows" \
-     "$OUT/bin/lld-link.exe" /DRIVER /SUBSYSTEM:NATIVE /NODEFAULTLIB /ENTRY:DriverEntry "$TMP/drv.obj" "/OUT:$TMP/drv.sys" 2>>"$TMP/err"; then
+if MSYS2_ARG_CONV_EXCL="*" PATH="$(cd "$OUT/bin" && pwd):/c/Windows/System32:/c/Windows" \
+     "$OUT/bin/clang.exe" --target=x86_64-pc-windows-msvc -ffreestanding -fno-builtin -O2 -c "$TMP_W/drv.c" -o "$TMP_W/drv.obj" 2>"$TMP/err" && \
+   MSYS2_ARG_CONV_EXCL="*" PATH="$(cd "$OUT/bin" && pwd):/c/Windows/System32:/c/Windows" \
+     "$OUT/bin/lld-link.exe" /DRIVER /SUBSYSTEM:NATIVE /NODEFAULTLIB /ENTRY:DriverEntry "$TMP_W/drv.obj" "/OUT:$TMP_W/drv.sys" 2>>"$TMP/err"; then
   log "self-test (freestanding Windows .sys driver): build OK"
 else
   cat "$TMP/err" >&2

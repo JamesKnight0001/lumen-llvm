@@ -88,6 +88,7 @@ jobs:
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
             mingw-w64-x86_64-gcc
+            zip
 
       - name: Build patched clang, lld, llc, llvm-ar (X86;AArch64)
         shell: msys2 {0}
@@ -98,6 +99,8 @@ jobs:
 
       - name: Package and self-test Windows LLVM bundle
         shell: msys2 {0}
+        env:
+          LUMEN_MINGW: /mingw64
         run: bash lumen/scripts/bundle.sh
 
       - name: Upload Windows bundle artifact

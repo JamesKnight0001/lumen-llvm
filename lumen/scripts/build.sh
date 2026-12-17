@@ -18,15 +18,12 @@ fi
 BUILD_DIR="${LUMEN_LLVM_BUILD:-build}"
 TARGETS="${LUMEN_LLVM_TARGETS:-X86;AArch64}"
 
-CMAKE_EXTRA_ARGS=()
-if [ "$(uname -s)" = "Linux" ]; then
-  # Avoid tying bundled Linux clang/lld to distro-specific libz/libzstd/libxml2 versions.
-  CMAKE_EXTRA_ARGS+=(
-    -DLLVM_ENABLE_ZLIB=OFF
-    -DLLVM_ENABLE_ZSTD=OFF
-    -DLLVM_ENABLE_LIBXML2=OFF
-  )
-fi
+CMAKE_EXTRA_ARGS=(
+  # Avoid tying bundled clang/lld to host libz/libzstd/libxml2 versions.
+  -DLLVM_ENABLE_ZLIB=OFF
+  -DLLVM_ENABLE_ZSTD=OFF
+  -DLLVM_ENABLE_LIBXML2=OFF
+)
 if [ "${LUMEN_USE_CCACHE:-0}" = "1" ]; then
   if command -v sccache >/dev/null 2>&1; then
     CMAKE_EXTRA_ARGS+=(-DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache)
