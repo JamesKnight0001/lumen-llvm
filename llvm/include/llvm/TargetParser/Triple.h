@@ -302,7 +302,8 @@ public:
     Intel,
     Meta,
     Nintendo,
-    LastVendorType = Nintendo
+    Lumen,
+    LastVendorType = Lumen
   };
   enum OSType {
     UnknownOS,
