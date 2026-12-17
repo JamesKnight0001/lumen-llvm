@@ -1,0 +1,157 @@
+name: Build and Release Lumen LLVM
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'llvm-*'
+  pull_request:
+    paths:
+      - 'lumen/**'
+      - '.github/workflows/build-release.yml'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Upload Windows & Linux bundles to GitHub Release'
+        required: true
+        type: boolean
+        default: false
+      release_tag:
+        description: 'Release tag to upload assets to when publishing manually'
+        required: false
+        type: string
+        default: 'llvm-main-lumen'
+
+jobs:
+  build-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout lumen-llvm fork
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build clang lld python3 ca-certificates git tar
+
+      - name: Build patched clang, lld, llc, llvm-ar (X86;AArch64)
+        env:
+          LUMEN_LLVM_TARGETS: 'X86;AArch64'
+          LUMEN_CMAKE_ARGS: '-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DLLVM_USE_LINKER=lld -DLLVM_PARALLEL_LINK_JOBS=1'
+        run: bash lumen/scripts/build.sh
+
+      - name: Package and self-test Linux LLVM bundle
+        run: bash lumen/scripts/bundle.sh
+
+      - name: Inspect bundle linkage and manifest
+        run: |
+          ldd "lumen/dist/lumen-llvm-${{ matrix.arch }}-linux-gnu/bin/clang"
+          cat "lumen/dist/lumen-llvm-${{ matrix.arch }}-linux-gnu/lumen-llvm.json"
+
+      - name: Upload Linux bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumen-llvm-${{ matrix.arch }}-linux-gnu
+          path: |
+            lumen/dist/lumen-llvm-${{ matrix.arch }}-linux-gnu.tar.gz
+            lumen/dist/lumen-llvm-${{ matrix.arch }}-linux-gnu.tar.gz.sha256
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout lumen-llvm fork
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 MinGW-w64 & Clang
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-clang
+            mingw-w64-x86_64-lld
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-gcc
+
+      - name: Build patched clang, lld, llc, llvm-ar (X86;AArch64)
+        shell: msys2 {0}
+        env:
+          LUMEN_LLVM_TARGETS: 'X86;AArch64'
+          LUMEN_CMAKE_ARGS: '-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DLLVM_USE_LINKER=lld -DLLVM_PARALLEL_LINK_JOBS=1'
+        run: bash lumen/scripts/build.sh
+
+      - name: Package and self-test Windows LLVM bundle
+        shell: msys2 {0}
+        run: bash lumen/scripts/bundle.sh
+
+      - name: Upload Windows bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumen-llvm-x86_64-windows-gnu
+          path: |
+            lumen/dist/lumen-llvm-x86_64-windows-gnu.zip
+            lumen/dist/lumen-llvm-x86_64-windows-gnu.zip.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: [build-linux, build-windows]
+    if: always() && (startsWith(github.ref, 'refs/tags/llvm-') || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download built bundles
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload bundles and SHA256SUMS to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="${INPUT_TAG:-llvm-main-lumen}"
+          fi
+
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "Lumen LLVM ($TAG)" --notes "Lumen-tuned LLVM toolchain built from latest upstream main."
+
+          mapfile -t ASSETS < <(find dist -type f \( -name 'lumen-llvm-*.zip' -o -name 'lumen-llvm-*.tar.gz' -o -name 'lumen-llvm-*.sha256' \) | sort)
+          [ "${#ASSETS[@]}" -gt 0 ] || { echo "No LLVM artifacts found to upload" >&2; exit 1; }
+          gh release upload "$TAG" "${ASSETS[@]}" --clobber
+
+          python3 - <<'PY'
+          import hashlib, pathlib
+          dist = pathlib.Path("dist")
+          entries = {}
+          for p in sorted(dist.rglob("*")):
+              if p.is_file() and (p.name.endswith(".zip") or p.name.endswith(".tar.gz")):
+                  entries[p.name] = hashlib.sha256(p.read_bytes()).hexdigest().lower()
+          sums = "\n".join(f"{h}  {k}" for k, h in sorted(entries.items())) + "\n"
+          (dist / "SHA256SUMS").write_text(sums, encoding="utf-8")
+          PY
+          gh release upload "$TAG" dist/SHA256SUMS --clobber

@@ -1,0 +1,36 @@
+diff --git a/llvm/lib/IR/BuiltinGCs.cpp b/llvm/lib/IR/BuiltinGCs.cpp
+--- a/llvm/lib/IR/BuiltinGCs.cpp
++++ b/llvm/lib/IR/BuiltinGCs.cpp
+@@ -114,6 +114,23 @@
+   }
+ };
+ 
++/// GC strategy for the Lumen language runtime.
++///
++/// Lumen (https://github.com/JamesKnight0001/Lumen) uses a NON-MOVING,
++/// generational mark/sweep collector that finds roots by scanning the native
++/// stack. Every live Lumen value crossing a potential collection is kept
++/// stack-resident so -O2+ register allocation cannot hide pointers from the
++/// scan. This strategy needs no statepoints and no metadata tables/printers;
++/// calls remain safepoints so frames stay scannable at every opt level.
++class LumenGC : public GCStrategy {
++public:
++  LumenGC() {
++    UseStatepoints = false;
++    NeededSafePoints = true;
++    UsesMetadata = false;
++  }
++};
++
+ } // end anonymous namespace
+ 
+ // Register all the above so that they can be found at runtime.  Note that
+@@ -127,6 +144,8 @@
+ static GCRegistry::Add<StatepointGC> D("statepoint-example",
+                                        "an example strategy for statepoint");
+ static GCRegistry::Add<CoreCLRGC> E("coreclr", "CoreCLR-compatible GC");
++static GCRegistry::Add<LumenGC>
++    F("lumen", "Lumen runtime GC: precise shadow-stack roots, non-moving");
+ 
+ // Provide hook to ensure the containing library is fully loaded.
+ void llvm::linkAllBuiltinGCs() {}

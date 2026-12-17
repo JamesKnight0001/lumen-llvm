@@ -1,0 +1,24 @@
+diff --git a/llvm/include/llvm/TargetParser/Triple.h b/llvm/include/llvm/TargetParser/Triple.h
+--- a/llvm/include/llvm/TargetParser/Triple.h
++++ b/llvm/include/llvm/TargetParser/Triple.h
+@@ -302,7 +302,8 @@
+     Intel,
+     Meta,
+     Nintendo,
+-    LastVendorType = Nintendo
++    Lumen,
++    LastVendorType = Lumen
+   };
+   enum OSType {
+     UnknownOS,
+diff --git a/llvm/include/llvm/TargetParser/TripleName.def b/llvm/include/llvm/TargetParser/TripleName.def
+--- a/llvm/include/llvm/TargetParser/TripleName.def
++++ b/llvm/include/llvm/TargetParser/TripleName.def
+@@ -203,6 +203,7 @@
+ TRIPLE_VENDOR(SUSE, "suse")
+ TRIPLE_VENDOR(Meta, "meta")
+ TRIPLE_VENDOR(Nintendo, "nintendo")
++TRIPLE_VENDOR(Lumen, "lumen")
+ 
+ #undef TRIPLE_VENDOR
+ #undef TRIPLE_VENDOR_ALIAS
